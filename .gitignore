@@ -1,0 +1,21 @@
+# Entornos virtuales y cachés de Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Salidas generadas por fortimap y respaldos/configuraciones reales
+out/
+*.conf
+*.bak
+*.log
+
+# Editores y sistema
+.DS_Store
+.idea/
+.vscode/
