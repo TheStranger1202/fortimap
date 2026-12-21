@@ -1,78 +1,82 @@
 # FortiMap
 
-Herramienta CLI de ejecución local para extraer, anonimizar/redactar y documentar topologías y configuraciones de FortiGate (FortiOS) de forma modular, sin depender de servicios web externos ni enviar configuraciones a terceros.
+Herramienta local para extraer, redactar/anonimizar, auditar y visualizar configuraciones de FortiGate (FortiOS) sin servidor web ni envío de respaldos a terceros.
 
-> **Estado del proyecto:** En desarrollo activo y colaborativo. La base de extracción, exportación local y exploración visual ya funciona, y quedan módulos, refinamientos y empaquetado por completar.
+> **Estado del proyecto:** Funcional en local y validado mediante ejecución con doble clic en Windows (`fortimap.exe`), con suite de pruebas en `pytest` y compilación automatizada en GitHub Actions.
 
 ---
 
 ## Por qué se ejecuta en local
 
-- **Confidencialidad y menor superficie de ataque:** un archivo `.conf` de FortiGate concentra subredes internas, VLANs, rutas, túneles VPN, VIPs y reglas de firewall. Procesarlo localmente evita exponer configuraciones sensibles en aplicaciones web o servicios de red.
-- **Trazabilidad y auditoría:** cada ejecución genera un inventario estructurado (`inventory.json`) con metadatos y el hash SHA-256 del archivo de origen.
-- **Autonomía y portabilidad:** los reportes y vistas HTML/Markdown generados en disco pueden abrirse sin servidor activo ni conexión a internet.
+- **Confidencialidad y menor superficie de ataque:** un archivo `.conf` de FortiGate concentra subredes internas, VLANs, rutas, túneles VPN, VIPs, reglas de firewall y políticas de control. Procesarlo en local evita exponer configuraciones sensibles a servicios web o terceros.
+- **Trazabilidad y auditoría:** cada ejecución genera un inventario estructurado (`inventory.json`) con metadatos, `hostname`, modo HA, advertencias y el hash SHA-256 del archivo de origen.
+- **Autonomía y portabilidad:** los entregables HTML, Markdown y DOT se abren sin servidor activo ni conexión a internet (CSP estricta y recursos embebidos).
 
 ---
 
-## Características actuales
+## Modos de uso
 
-- **Extracción modular (`src/fortimap/extractor.py`):**
-  - Interfaces físicas, agregadas, VLANs (con ID de VLAN e interfaz padre), zonas, servidores DHCP y pools IP.
-  - Rutas estáticas/dinámicas y miembros SD-WAN.
-  - Túneles VPN y VIPs (DNAT).
-  - Objetos y grupos de dirección con resolución de membresías/rangos en políticas.
-  - Políticas de firewall (`ACCEPT` / `DENY`, interfaces origen/destino, servicios y estado de `NAT`).
-- **Saneamiento y privacidad:**
-  - Redacción de secretos, PSKs, certificados y credenciales sensibles.
-  - Opción `--anonymize-public-ips` para ofuscar direcciones IP públicas de forma determinista.
-- **Artefactos locales generados (`src/fortimap/exporters.py` y `src/fortimap/cli.py`):**
-  - `inventory_charts.html`: explorador modular por pestañas (*Políticas de Firewall*, *Interfaces, DHCP y Pools IP*, *Rutas y SD-WAN*, *VPNs y VIPs*, *Objetos y Grupos de Dirección*), con gráficos de barras SVG, chips de filtro rápido, búsqueda en tiempo real y tarjetas compactas desplegables al clic.
-  - `network_map.html`: mapa interactivo de topología por VDOM con capas filtrables, búsqueda, paneo/zoom, exportación a SVG e inspector lateral.
-  - `inventory.json`: inventario completo y grafo serializado con metadatos y advertencias.
-  - `network_map.dot`: grafo exportado en formato Graphviz DOT.
-  - `report.md`: reporte Markdown con resumen ejecutivo, diagramas top-down en Mermaid (`flowchart TB`) y tablas por categoría.
+### 1. Doble clic en Windows (`fortimap.exe` — recomendado para usuarios GUI)
 
----
+1. Descarga el artefacto `fortimap-windows-x64` desde GitHub Actions y extrae `fortimap.exe` y `fortimap.exe.sha256` (opcionalmente verifica el hash antes de ejecutar).
+2. Haz doble clic en `fortimap.exe` (no requiere consola ni argumentos).
+3. Selecciona el respaldo `.conf` en texto plano, confirma o ajusta la carpeta de salida, decide si activar la anonimización de IPs públicas y marca si deseas abrir `index.html` al terminar.
 
-## Instalación y uso local
+> Si Windows SmartScreen o Defender bloquean el ejecutable por ausencia de firma digital, valida primero el SHA-256 con TI y, si está autorizado, continúa con **Más información → Ejecutar de todas formas**.
 
-### 1. Preparar entorno virtual y ejecutar pruebas
+### 2. Terminal en Linux / automatización
+
+Preparar entorno y ejecutar pruebas:
 
 ```bash
 python3 -m venv .venv
-./.venv/bin/pip install -e .
+./.venv/bin/pip install -e ".[dev]"
 ./.venv/bin/pytest -v
 ```
 
-### 2. Generar documentación a partir de un `.conf`
+Generar documentación con máxima cobertura de datos:
 
 ```bash
-./.venv/bin/fortimap ruta/al/respaldo.conf -o ./out --anonymize-public-ips
+./.venv/bin/fortimap ruta/al/respaldo.conf -o ./out --dot-include-policies --max-mb 200
 ```
 
-> **Seguridad en Git:** No subas archivos `.conf` reales, respaldos ni la carpeta `./out` con datos de infraestructura. Asegúrate de incluir `.venv/`, `out/` y `*.conf` en `.gitignore`.
+Opciones principales:
+- Sin argumentos (`./.venv/bin/fortimap`): abre la ventana GUI (`tkinter`).
+- `--anonymize-public-ips`: reemplaza IPs públicas por rangos de documentación de forma determinista (preservando adyacencia de subredes IPv4 y cubriendo IPv6).
+- `--dot-include-policies`: incluye las aristas de políticas de firewall en `network_map.dot`.
+- `--max-mb <N>`: ajusta el límite de lectura del archivo `.conf` (por defecto `50`).
 
 ---
 
-## Flujo de trabajo colaborativo en Git
+## Qué extrae y audita
 
-```bash
-git status
-git add .
-git commit -m "chore: initial collaborative baseline for fortimap"
-git branch -M main
-git remote add origin https://github.com/<TU_USUARIO>/<TU_REPO>.git
-git push -u origin main
-```
-
-Para trabajar en paralelo con tu compañero, creen ramas por tarea a partir de `main` (por ejemplo `feat/report-topdown`, `feat/unused-objects-audit` o `fix/map-search`) y abran Pull Requests revisables.
+- **Sistema y resiliencia (`extractor.py`, `lexer.py`):** `hostname`, versión de FortiOS, modo VDOM, modo HA, `secondaryip`, switches/agregados, `vdom-link`, DHCP e `ippool`, con soporte para BOM UTF-8 y fallback de codificación.
+- **Enrutamiento y borde:** rutas estáticas e IPv6 (incluyendo `dstaddr`, ISDB y `blackhole`), BGP/OSPF, PBR (`router policy`), SD-WAN, VPN IPsec y SSL-VPN, `vip`/`vip6`/`vipgrp`, `central-snat-map` y `firewall local-in-policy`.
+- **Objetos, servicios y perfiles:** direcciones/grupos (incluyendo `geography`, `wildcard-fqdn`, `iprange`, `fqdn`, `mac`, `wildcard`, `dynamic` y `negate`), servicios personalizados/grupos y perfiles UTM (IPS, WebFilter, DNSFilter, AppControl, AntiVirus, SSL-SSH, EmailFilter, FileFilter, DLP).
+- **Auditoría e higiene (`auditor.py`):** detección de gestión administrativa expuesta en WAN, enlaces WAN caídos, reglas `ACCEPT` abiertas (`Any-Any-ALL`), ausencia de perfiles UTM, `logtraffic` deshabilitado, políticas inactivas y objetos/pools sin referencia aparente.
+- **Privacidad y saneamiento (`sanitizer.py`):** redacción de secretos, PSKs, certificados/PEM y credenciales sensibles antes de exportar.
 
 ---
 
-## Hoja de ruta / Tareas pendientes
+## Salidas generadas
 
-- [ ] Mejorar legibilidad y jerarquía de los diagramas top-down en `report.md` para configuraciones grandes.
-- [ ] Ampliar reglas de saneamiento y depuración (detección de objetos o políticas sin uso, duplicidades o referencias faltantes).
-- [ ] Refinar filtros, resaltado y navegación en `network_map.html` e `inventory_charts.html`.
-- [ ] Ampliar la suite de pruebas en `tests/test_fortimap.py` para cubrir más casos de FortiOS y VDOMs.
-- [ ] Automatizar compilación de binarios/releases para ejecutar la herramienta sin instalar Python en la máquina destino.
+- `index.html`: portada local con KPIs, alerta de hallazgos de severidad alta y accesos directos.
+- `network_map.html`: mapa interactivo SVG por VDOM con capas filtrables, enfoque de vecinos, arrastre, búsqueda y exportación SVG.
+- `inventory_charts.html`: explorador modular por pestañas (*Auditoría e Higiene*, *Políticas de Firewall*, *Interfaces, DHCP y Pools IP*, *Rutas, PBR y SD-WAN*, *VPNs, VIPs y SNAT*, *Objetos, Servicios y Perfiles*) con filtro por VDOM y paginación.
+- `report.md`: reporte Markdown con resumen ejecutivo, hallazgos, diagramas Mermaid y tablas.
+- `inventory.json`: inventario completo, hallazgos, advertencias y grafo serializado.
+- `network_map.dot`: grafo en formato Graphviz DOT.
+
+---
+
+## Compilación en GitHub Actions
+
+El workflow `.github/workflows/build-windows-exe.yml` ejecuta `pytest -v` en `windows-latest`, compila `fortimap.exe` en un solo archivo con PyInstaller (`--windowed`), calcula `fortimap.exe.sha256` y publica el artefacto `fortimap-windows-x64` (por `workflow_dispatch` o tags `v*`).
+
+---
+
+## Seguridad en Git y buenas prácticas
+
+- No subas archivos `.conf` reales, respaldos ni carpetas `out/` con datos de producción.
+- Mantén excluidos en `.gitignore` directorios como `.venv/`, `build/`, `dist/`, `*.egg-info/`, `__pycache__/` y `out/`.
+- Contrasta los hallazgos `HIGH` de auditoría estática (por ejemplo `Any-Any-ALL` o exposiciones) en `inventory.json` o en el equipo antes de aplicar cambios.
