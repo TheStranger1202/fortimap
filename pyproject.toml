@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fortimap"
-version = "0.1.0"
-description = "Mapeador gráfico e inventariador local de infraestructura declarada desde backups .conf de FortiGate"
+version = "0.2.0"
+description = "Mapeador gráfico, inventariador y auditor local de infraestructura declarada desde backups .conf de FortiGate"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = []
@@ -13,6 +13,7 @@ dependencies = []
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "pyinstaller>=6.0",
 ]
 
 [project.scripts]

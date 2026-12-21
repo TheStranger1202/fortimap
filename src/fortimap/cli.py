@@ -1,11 +1,13 @@
-"""Frontera de entrada/salida segura y CLI para FortiMap."""
+"""Frontera de entrada/salida segura, CLI y modo doble clic GUI para FortiMap."""
 
 import argparse
 import hashlib
 from pathlib import Path
 import sys
+from fortimap.auditor import run_audit
 from fortimap.exporters import (
     render_graphviz_dot,
+    render_index_html,
     render_interactive_html,
     render_inventory_charts_html,
     render_inventory_json,
@@ -26,7 +28,7 @@ def process_conf_text(
     anonymize_public_ips: bool = False,
     limits: LimitsConfig | None = None,
 ) -> tuple[TopologyModel, GraphModel]:
-    """Pipeline funcional puro en memoria: texto .conf -> tokens -> AST -> saneamiento -> topología -> grafo."""
+    """Pipeline funcional puro en memoria: texto .conf -> tokens -> AST -> saneamiento -> topología -> auditoría -> grafo."""
     active_limits = limits or default_limits()
     digest = sha256_hex or hashlib.sha256(raw_text.encode("utf-8", errors="replace")).hexdigest()
     meta = extract_header_meta(raw_text, digest)
@@ -38,12 +40,14 @@ def process_conf_text(
         anonymize_public_ips=anonymize_public_ips,
         salt=digest[:16],
     )
-    topology = extract_topology(
+    base_topology = extract_topology(
         clean_tree,
         meta,
         active_limits,
         prior_warnings=lex_warnings + parse_warnings,
     )
+    findings = run_audit(base_topology)
+    topology = base_topology._replace(findings=findings)
     graph = build_network_graph(topology)
     return topology, graph
 
@@ -62,7 +66,10 @@ def read_conf_file_safely(conf_path: Path, limits: LimitsConfig) -> tuple[str, s
 
     raw_bytes = resolved.read_bytes()
     sha256_hex = hashlib.sha256(raw_bytes).hexdigest()
-    raw_text = raw_bytes.decode("utf-8", errors="replace")
+    try:
+        raw_text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raw_text = raw_bytes.decode("cp1252", errors="replace")
     return raw_text, sha256_hex
 
 
@@ -78,6 +85,7 @@ def write_artifacts_safely(
     target_root = out_dir.resolve(strict=True)
 
     files_to_write: dict[str, str] = {
+        "index.html": render_index_html(topology, graph),
         "network_map.html": render_interactive_html(topology, graph),
         "inventory_charts.html": render_inventory_charts_html(topology, graph),
         "network_map.dot": render_graphviz_dot(graph, include_policies=include_policies_in_dot),
@@ -101,40 +109,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
         prog="fortimap",
         description="Genera un inventario saneado y mapas gráficos interactivos desde un backup .conf de FortiGate.",
     )
-    parser.add_argument(
-        "input_conf",
-        type=Path,
-        help="Ruta local al archivo .conf de FortiGate en texto plano.",
-    )
-    parser.add_argument(
-        "-o",
-        "--output-dir",
-        type=Path,
-        default=Path("./out"),
-        help="Directorio de salida para los mapas HTML, DOT y JSON (por defecto: ./out).",
-    )
-    parser.add_argument(
-        "--anonymize-public-ips",
-        action="store_true",
-        help="Reemplaza IPs públicas por rangos de documentación RFC 5737 de forma determinista.",
-    )
-    parser.add_argument(
-        "--dot-include-policies",
-        action="store_true",
-        help="Incluye enlaces de políticas de firewall también en el archivo estático network_map.dot.",
-    )
-    parser.add_argument(
-        "--max-mb",
-        type=int,
-        default=50,
-        help="Tamaño máximo permitido del archivo .conf en MB (por defecto: 50).",
-    )
+    parser.add_argument("input_conf", type=Path, help="Ruta local al archivo .conf de FortiGate.")
+    parser.add_argument("-o", "--output-dir", type=Path, default=Path("./out"), help="Directorio de salida.")
+    parser.add_argument("--anonymize-public-ips", action="store_true", help="Anonimiza IPs públicas.")
+    parser.add_argument("--dot-include-policies", action="store_true", help="Incluye políticas en DOT.")
+    parser.add_argument("--max-mb", type=int, default=50, help="Tamaño máximo en MB.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    effective_argv = sys.argv[1:] if argv is None else argv
+    if not effective_argv:
+        from fortimap.gui import launch_gui
+        return launch_gui()
+
     parser = build_arg_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(effective_argv)
 
     base = default_limits()
     limits = LimitsConfig(
@@ -164,14 +154,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(
-        f"[OK] Infraestructura mapeada (VDOMs: {graph.stats['vdoms']}, "
-        f"Interfaces: {graph.stats['interfaces']}, Rutas: {graph.stats['routes']}, "
-        f"Políticas: {graph.stats['policies']})."
+        f"[OK] Host={topology.meta.hostname} VDOMs={graph.stats['vdoms']} "
+        f"Interfaces={graph.stats['interfaces']} Rutas={graph.stats['routes']} "
+        f"Políticas={graph.stats['policies']} Hallazgos={graph.stats['findings']}."
     )
-    if topology.warnings:
-        print(f"[AVISO] Se registraron {len(topology.warnings)} advertencia(s) estructurales en inventory.json.")
-    print(f"[OK] Mapa interactivo listo en: {args.output_dir.resolve() / 'network_map.html'}")
-    print(f"[OK] Gráficos de inventario listos en: {args.output_dir.resolve() / 'inventory_charts.html'}")
+    print(f"[OK] Portada lista en: {args.output_dir.resolve() / 'index.html'}")
     print(f"[OK] Total de archivos generados: {len(written)}")
     return 0
 

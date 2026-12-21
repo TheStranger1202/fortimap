@@ -9,11 +9,12 @@ _VDOM_FLAG_RE = re.compile(r":vdom=(\d+)")
 
 def validate_plain_text_conf(raw_text: str) -> None:
     """Verifica que el contenido no esté vacío, en formato binario ni cifrado."""
-    stripped = raw_text.strip()
+    cleaned = raw_text.lstrip("\ufeff")
+    stripped = cleaned.strip()
     if not stripped:
         raise ValueError("El archivo de configuración está vacío.")
 
-    sample = raw_text[:4096]
+    sample = cleaned[:4096]
     if "\x00" in sample:
         raise ValueError(
             "Se detectaron bytes nulos; el archivo parece binario o cifrado."
@@ -29,7 +30,7 @@ def validate_plain_text_conf(raw_text: str) -> None:
 
 def extract_header_meta(raw_text: str, sha256_hex: str) -> HeaderMeta:
     """Extrae metadatos seguros de cabecera omitiendo nombres de usuario."""
-    normalized = raw_text[:2048].replace("\r\n", "\n").replace("\r", "\n")
+    normalized = raw_text.lstrip("\ufeff")[:2048].replace("\r\n", "\n").replace("\r", "\n")
     fortios_version = "unknown"
     vdom_mode = "single-vdom"
 
@@ -50,6 +51,8 @@ def extract_header_meta(raw_text: str, sha256_hex: str) -> HeaderMeta:
         fortios_version=fortios_version,
         vdom_mode=vdom_mode,
         sha256=sha256_hex,
+        hostname="unknown",
+        ha_mode="standalone",
     )
 
 
@@ -59,11 +62,10 @@ def tokenize_conf(
 ) -> tuple[tuple[Statement, ...], tuple[str, ...]]:
     """
     Convierte el texto de un .conf en sentencias tokenizadas inmutables.
-    Soporta cadenas multilínea entre comillas, escapes y comentarios de línea.
-    No expone valores crudos en las advertencias.
+    Soporta BOM UTF-8, cadenas multilínea entre comillas, escapes y comentarios de línea.
     """
     validate_plain_text_conf(raw_text)
-    text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    text = raw_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
     statements: list[Statement] = []
     warnings: list[str] = []
@@ -104,7 +106,6 @@ def tokenize_conf(
             idx += 1
             continue
 
-        # Comentarios al inicio de sentencia
         if ch == "#" and not current_stmt and not current_token and not token_was_quoted:
             nl_pos = text.find("\n", idx)
             if nl_pos == -1:

@@ -1,3 +1,3 @@
-"""FortiMap: mapeo gráfico e inventario funcional desde archivos .conf de FortiGate."""
+"""FortiMap: mapeo gráfico, inventario completo y auditoría local desde archivos .conf de FortiGate."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

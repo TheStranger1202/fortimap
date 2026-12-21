@@ -18,8 +18,6 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
       Col 3: Zonas e interfaces internas / DMZ
       Col 4: Subinterfaces VLAN
       Col 5: Subredes conectadas, redes enrutadas internas y servidores publicados (VIP)
-    Además consolida las políticas de firewall por par origen -> destino para evitar
-    saturación visual manteniendo el detalle completo en el inspector.
     """
     nodes_by_id: dict[str, GraphNode] = {}
     edges_by_id: dict[str, GraphEdge] = {}
@@ -66,7 +64,6 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
                 details=MappingProxyType(details),
             )
 
-    # Identificar interfaces que tienen salida por defecto o son miembros SD-WAN
     default_exit_ifaces: set[tuple[str, str]] = set()
     for r in topology.routes:
         if r.dst_cidr in ("0.0.0.0/0", "::/0") and r.device:
@@ -79,7 +76,6 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
     for d in topology.dhcp_servers:
         dhcp_by_iface.setdefault((d.vdom, d.interface), []).extend(d.ranges)
 
-    # 1. Nodos núcleo por VDOM
     vdom_core_id: dict[str, str] = {}
     for vdom in topology.vdoms:
         vdom_core_id[vdom] = _put_node(
@@ -87,12 +83,16 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
             kind="vdom",
             key=vdom,
             label=f"FortiGate [{vdom}]",
-            sublabel=topology.meta.fortios_version,
+            sublabel=f"{topology.meta.hostname} · {topology.meta.fortios_version}",
             column=2,
-            details={"vdom": vdom, "version": topology.meta.fortios_version},
+            details={
+                "vdom": vdom,
+                "hostname": topology.meta.hostname,
+                "ha_mode": topology.meta.ha_mode,
+                "version": topology.meta.fortios_version,
+            },
         )
 
-    # 2. Zonas
     zone_node_lookup: dict[tuple[str, str], str] = {}
     for z in topology.zones:
         zid = _put_node(
@@ -114,10 +114,10 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
             {"members": list(z.interfaces)},
         )
 
-    # 3. Interfaces, VLANs y subredes directamente conectadas
     endpoint_lookup: dict[tuple[str, str], str] = {}
     iface_is_external: dict[tuple[str, str], bool] = {}
     pending_vlans: list[tuple[str, str, str]] = []
+    pending_members: list[tuple[str, str, str]] = []
 
     for iface in topology.interfaces:
         is_ext = (
@@ -138,7 +138,14 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
             kind = "interface"
 
         dhcp_ranges = dhcp_by_iface.get((iface.vdom, iface.name), [])
-        sub_parts = [p for p in (iface.ip_cidr, f"VLAN {iface.vlan_id}" if iface.vlan_id else "") if p]
+        sub_parts = [
+            p
+            for p in (
+                iface.ip_cidr or iface.ip_mode,
+                f"VLAN {iface.vlan_id}" if iface.vlan_id else "",
+            )
+            if p
+        ]
         nid = _put_node(
             vdom=iface.vdom,
             kind=kind,
@@ -150,14 +157,19 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
                 "name": iface.name,
                 "ip_cidr": iface.ip_cidr,
                 "network_cidr": iface.network_cidr,
+                "secondary_ips": list(iface.secondary_ips),
+                "ip_mode": iface.ip_mode,
                 "type": iface.iface_type,
                 "vlan_id": iface.vlan_id,
                 "parent": iface.parent_iface,
+                "members": list(iface.members),
+                "vdom_link_peer": iface.vdom_link_peer,
                 "role": iface.role,
                 "status": iface.status,
                 "zone": iface.zone,
                 "allowaccess": list(iface.allowaccess),
                 "dhcp_ranges": dhcp_ranges,
+                "description": iface.description,
             },
         )
         endpoint_lookup[(iface.vdom, iface.name)] = nid
@@ -192,6 +204,9 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
                 {},
             )
 
+        for member_name in iface.members:
+            pending_members.append((iface.vdom, nid, member_name))
+
         if iface.network_cidr:
             sub_col = 0 if is_ext else 5
             sub_id = _put_node(
@@ -216,11 +231,14 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
         parent_id = endpoint_lookup.get((vdom, parent_name), vdom_core_id[vdom])
         _put_edge(vdom, parent_id, vlan_nid, "topology", "802.1Q", {})
 
-    # Registrar también las zonas como posibles extremos de políticas
+    for vdom, agg_nid, member_name in pending_members:
+        member_id = endpoint_lookup.get((vdom, member_name))
+        if member_id and member_id != agg_nid:
+            _put_edge(vdom, agg_nid, member_id, "topology", "switch/agg", {})
+
     for (vdom, z_name), zid in zone_node_lookup.items():
         endpoint_lookup[(vdom, z_name)] = zid
 
-    # 4. SD-WAN
     for m in topology.sdwan_members:
         sdwan_id = _put_node(
             vdom=m.vdom,
@@ -232,7 +250,6 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
             details={"zone": m.zone},
         )
         endpoint_lookup[(m.vdom, m.zone)] = sdwan_id
-        endpoint_lookup[(m.vdom, "virtual-wan-link")] = sdwan_id
         _put_edge(m.vdom, sdwan_id, vdom_core_id[m.vdom], "routing", "sd-wan", {})
         if m.interface and (m.vdom, m.interface) in endpoint_lookup:
             _put_edge(
@@ -241,10 +258,9 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
                 sdwan_id,
                 "routing",
                 f"member #{m.seq_id}",
-                {"gateway": m.gateway},
+                {"gateway": m.gateway, "cost": m.cost, "weight": m.weight},
             )
 
-    # 5. Enrutamiento
     for r in topology.routes:
         if r.status != "enable":
             continue
@@ -257,7 +273,11 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
             or iface_is_external.get((r.vdom, r.device), False)
         )
         dst_col = 0 if is_ext_route else 5
-        dst_label = f"Internet ({r.dst_cidr})" if r.dst_cidr in ("0.0.0.0/0", "::/0") else r.dst_cidr
+        dst_label = (
+            f"Internet ({r.dst_cidr})"
+            if r.dst_cidr in ("0.0.0.0/0", "::/0")
+            else r.dst_cidr
+        )
         dst_id = _put_node(
             vdom=r.vdom,
             kind="route_target",
@@ -271,6 +291,8 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
                 "device": r.device,
                 "protocol": r.protocol,
                 "distance": r.distance,
+                "priority": r.priority,
+                "blackhole": r.blackhole,
             },
         )
         if is_ext_route:
@@ -280,7 +302,7 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
                 dev_id,
                 "routing",
                 f"{r.protocol} gw:{r.gateway or 'direct'}",
-                {"seq_id": r.seq_id, "distance": r.distance},
+                {"seq_id": r.seq_id, "distance": r.distance, "priority": r.priority},
             )
         else:
             _put_edge(
@@ -289,10 +311,9 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
                 dst_id,
                 "routing",
                 f"{r.protocol} gw:{r.gateway or 'direct'}",
-                {"seq_id": r.seq_id, "distance": r.distance},
+                {"seq_id": r.seq_id, "distance": r.distance, "priority": r.priority},
             )
 
-    # 6. Túneles VPN IPsec
     for vpn in topology.vpns:
         tun_id = endpoint_lookup.get((vpn.vdom, vpn.name))
         if not tun_id:
@@ -301,17 +322,21 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
                 kind="vpn_tunnel",
                 key=vpn.name,
                 label=f"Túnel: {vpn.name}",
-                sublabel=f"sobre {vpn.interface}",
+                sublabel=f"{vpn.vpn_type} · {vpn.interface}",
                 column=1,
                 details={
                     "tunnel": vpn.name,
+                    "vpn_type": vpn.vpn_type,
+                    "ike_version": vpn.ike_version,
                     "parent_interface": vpn.interface,
                     "remote_gw": vpn.remote_gw,
                     "phase2": list(vpn.phase2_selectors),
                 },
             )
             endpoint_lookup[(vpn.vdom, vpn.name)] = tun_id
-            parent_wan = endpoint_lookup.get((vpn.vdom, vpn.interface), vdom_core_id[vpn.vdom])
+            parent_wan = endpoint_lookup.get(
+                (vpn.vdom, vpn.interface), vdom_core_id[vpn.vdom]
+            )
             _put_edge(vpn.vdom, tun_id, parent_wan, "vpn", "ipsec-bind", {})
 
         peer_id = _put_node(
@@ -332,12 +357,13 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
             peer_id,
             tun_id,
             "vpn",
-            f"IPsec ({len(vpn.phase2_selectors)} P2)",
+            f"VPN ({len(vpn.phase2_selectors)} P2)",
             {"selectors": list(vpn.phase2_selectors)},
         )
 
-    # 7. VIPs (DNAT / Publicaciones)
     for vip in topology.vips:
+        if vip.kind in ("vipgrp", "vipgrp6"):
+            continue
         port_info = (
             f"{vip.protocol}/{vip.ext_port}->{vip.mapped_port}"
             if vip.portforward == "enable"
@@ -352,14 +378,19 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
             column=0,
             details={
                 "name": vip.name,
+                "kind": vip.kind,
                 "ext_ip": vip.ext_ip,
                 "mapped_ips": list(vip.mapped_ips),
                 "ext_intf": vip.ext_intf,
                 "port_info": port_info,
             },
         )
-        anchor_id = endpoint_lookup.get((vip.vdom, vip.ext_intf), vdom_core_id[vip.vdom])
-        _put_edge(vip.vdom, vip_ext_id, anchor_id, "vip", "ext-vip", {"port_info": port_info})
+        anchor_id = endpoint_lookup.get(
+            (vip.vdom, vip.ext_intf), vdom_core_id[vip.vdom]
+        )
+        _put_edge(
+            vip.vdom, vip_ext_id, anchor_id, "vip", "ext-vip", {"port_info": port_info}
+        )
 
         for mapped in vip.mapped_ips:
             host_id = _put_node(
@@ -371,9 +402,15 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
                 column=5,
                 details={"mapped_ip": mapped, "vip": vip.name, "port_info": port_info},
             )
-            _put_edge(vip.vdom, anchor_id, host_id, "vip", f"DNAT {port_info}", {"vip": vip.name})
+            _put_edge(
+                vip.vdom,
+                anchor_id,
+                host_id,
+                "vip",
+                f"DNAT {port_info}",
+                {"vip": vip.name},
+            )
 
-    # 8. Consolidación de flujos de políticas por par (src_intf -> dst_intf)
     flow_buckets: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for pol in topology.policies:
         if pol.status != "enable":
@@ -391,6 +428,7 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
                         "action": pol.action,
                         "nat": pol.nat,
                         "services": list(pol.services),
+                        "profiles": list(pol.profiles),
                         "resolved_src": list(pol.resolved_src),
                         "resolved_dst": list(pol.resolved_dst),
                     }
@@ -424,10 +462,16 @@ def build_network_graph(topology: TopologyModel) -> GraphModel:
             "interfaces": len(topology.interfaces),
             "zones": len(topology.zones),
             "routes": len(topology.routes),
+            "policy_routes": len(topology.policy_routes),
             "vpns": len(topology.vpns),
             "vips": len(topology.vips),
+            "snat_rules": len(topology.snat_rules),
             "addresses": len(topology.addresses),
+            "services": len(topology.services),
+            "profiles": len(topology.profiles),
             "policies": len(topology.policies),
+            "local_in_policies": len(topology.local_in_policies),
+            "findings": len(topology.findings),
             "graph_nodes": len(nodes_tuple),
             "graph_edges": len(edges_tuple),
             "warnings": len(topology.warnings),

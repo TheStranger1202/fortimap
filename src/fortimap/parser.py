@@ -32,10 +32,9 @@ def parse_statements(
     """
     Construye un árbol AST inmutable a partir de las sentencias tokenizadas.
     Soporta fusión de bloques repetidos (como 'config vdom'), cierre implícito de 'edit'
-    al encontrar 'end', directivas 'set'/'unset' y control de profundidad máxima.
+    al encontrar 'end', directivas 'set'/'unset'/'append' y control de profundidad máxima.
     """
     root = _new_raw_node()
-    # Pila de tuplas: (tipo_marco, nodo_diccionario)
     stack: list[tuple[str, dict[str, Any]]] = [("ROOT", root)]
     warnings: list[str] = []
 
@@ -90,7 +89,6 @@ def parse_statements(
                 warnings.append(f"Línea {line_no}: directiva 'next' sin bloque 'edit' activo.")
 
         elif keyword == "end":
-            # En FortiOS (especialmente en 'config vdom'), 'end' puede cerrar 'edit' + 'config'
             if stack[-1][0] == "EDIT":
                 stack.pop()
             if stack[-1][0] == "CONFIG":

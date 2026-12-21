@@ -38,6 +38,8 @@ HeaderMeta = NamedTuple(
         ("fortios_version", str),
         ("vdom_mode", str),
         ("sha256", str),
+        ("hostname", str),
+        ("ha_mode", str),
     ],
 )
 
@@ -48,14 +50,19 @@ InterfaceRecord = NamedTuple(
         ("name", str),
         ("ip_cidr", str),
         ("network_cidr", str),
+        ("secondary_ips", tuple[str, ...]),
+        ("ip_mode", str),
         ("iface_type", str),
         ("vlan_id", str),
         ("parent_iface", str),
+        ("members", tuple[str, ...]),
+        ("vdom_link_peer", str),
         ("role", str),
         ("status", str),
         ("allowaccess", tuple[str, ...]),
         ("zone", str),
         ("alias", str),
+        ("description", str),
     ],
 )
 
@@ -101,6 +108,23 @@ RouteRecord = NamedTuple(
         ("gateway", str),
         ("device", str),
         ("distance", str),
+        ("priority", str),
+        ("blackhole", bool),
+        ("status", str),
+    ],
+)
+
+PolicyRouteRecord = NamedTuple(
+    "PolicyRouteRecord",
+    [
+        ("vdom", str),
+        ("seq_id", str),
+        ("src_cidrs", tuple[str, ...]),
+        ("dst_cidrs", tuple[str, ...]),
+        ("protocol", str),
+        ("gateway", str),
+        ("device", str),
+        ("comments", str),
         ("status", str),
     ],
 )
@@ -113,6 +137,8 @@ SdwanMemberRecord = NamedTuple(
         ("interface", str),
         ("zone", str),
         ("gateway", str),
+        ("cost", str),
+        ("weight", str),
     ],
 )
 
@@ -121,8 +147,10 @@ VpnTunnelRecord = NamedTuple(
     [
         ("vdom", str),
         ("name", str),
+        ("vpn_type", str),
         ("interface", str),
         ("remote_gw", str),
+        ("ike_version", str),
         ("phase2_selectors", tuple[str, ...]),
     ],
 )
@@ -132,13 +160,27 @@ VipRecord = NamedTuple(
     [
         ("vdom", str),
         ("name", str),
+        ("kind", str),
         ("ext_ip", str),
         ("mapped_ips", tuple[str, ...]),
+        ("members", tuple[str, ...]),
         ("ext_intf", str),
         ("portforward", str),
         ("ext_port", str),
         ("mapped_port", str),
         ("protocol", str),
+    ],
+)
+
+SnatRuleRecord = NamedTuple(
+    "SnatRuleRecord",
+    [
+        ("vdom", str),
+        ("policy_id", str),
+        ("src_addrs", tuple[str, ...]),
+        ("dst_addrs", tuple[str, ...]),
+        ("nat_ip_pools", tuple[str, ...]),
+        ("nat", str),
     ],
 )
 
@@ -153,6 +195,29 @@ AddressRecord = NamedTuple(
     ],
 )
 
+ServiceRecord = NamedTuple(
+    "ServiceRecord",
+    [
+        ("vdom", str),
+        ("name", str),
+        ("kind", str),
+        ("protocol", str),
+        ("tcp_ports", str),
+        ("udp_ports", str),
+        ("members", tuple[str, ...]),
+    ],
+)
+
+SecurityProfileRecord = NamedTuple(
+    "SecurityProfileRecord",
+    [
+        ("vdom", str),
+        ("name", str),
+        ("kind", str),
+        ("comment", str),
+    ],
+)
+
 PolicyRecord = NamedTuple(
     "PolicyRecord",
     [
@@ -163,12 +228,47 @@ PolicyRecord = NamedTuple(
         ("dst_intfs", tuple[str, ...]),
         ("src_addrs", tuple[str, ...]),
         ("dst_addrs", tuple[str, ...]),
+        ("src_negate", bool),
+        ("dst_negate", bool),
         ("resolved_src", tuple[str, ...]),
         ("resolved_dst", tuple[str, ...]),
         ("services", tuple[str, ...]),
+        ("internet_services", tuple[str, ...]),
         ("action", str),
         ("nat", str),
+        ("pool_names", tuple[str, ...]),
+        ("profiles", tuple[str, ...]),
+        ("logtraffic", str),
         ("status", str),
+        ("comments", str),
+    ],
+)
+
+LocalInPolicyRecord = NamedTuple(
+    "LocalInPolicyRecord",
+    [
+        ("vdom", str),
+        ("policy_id", str),
+        ("src_intfs", tuple[str, ...]),
+        ("src_addrs", tuple[str, ...]),
+        ("dst_addrs", tuple[str, ...]),
+        ("services", tuple[str, ...]),
+        ("action", str),
+        ("status", str),
+    ],
+)
+
+AuditFinding = NamedTuple(
+    "AuditFinding",
+    [
+        ("finding_id", str),
+        ("severity", str),
+        ("category", str),
+        ("vdom", str),
+        ("target", str),
+        ("title", str),
+        ("detail", str),
+        ("recommendation", str),
     ],
 )
 
@@ -182,11 +282,17 @@ TopologyModel = NamedTuple(
         ("dhcp_servers", tuple[DhcpPoolRecord, ...]),
         ("ip_pools", tuple[IpPoolRecord, ...]),
         ("routes", tuple[RouteRecord, ...]),
+        ("policy_routes", tuple[PolicyRouteRecord, ...]),
         ("sdwan_members", tuple[SdwanMemberRecord, ...]),
         ("vpns", tuple[VpnTunnelRecord, ...]),
         ("vips", tuple[VipRecord, ...]),
+        ("snat_rules", tuple[SnatRuleRecord, ...]),
         ("addresses", tuple[AddressRecord, ...]),
+        ("services", tuple[ServiceRecord, ...]),
+        ("profiles", tuple[SecurityProfileRecord, ...]),
         ("policies", tuple[PolicyRecord, ...]),
+        ("local_in_policies", tuple[LocalInPolicyRecord, ...]),
+        ("findings", tuple[AuditFinding, ...]),
         ("warnings", tuple[str, ...]),
     ],
 )
@@ -231,7 +337,7 @@ GraphModel = NamedTuple(
 def default_limits() -> LimitsConfig:
     """Devuelve límites defensivos por defecto contra agotamiento de memoria o CPU."""
     return LimitsConfig(
-        max_file_bytes=50 * 1024 * 1024,  # 50 MB
+        max_file_bytes=50 * 1024 * 1024,
         max_depth=32,
         max_statements=500_000,
         max_token_chars=65_536,
