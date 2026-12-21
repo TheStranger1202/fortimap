@@ -6,6 +6,9 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: read
+
 jobs:
   build-exe:
     runs-on: windows-latest
@@ -24,12 +27,12 @@ jobs:
 
       - name: Build single-file Windows executable
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name fortimap --paths src src/fortimap/cli.py
+          pyinstaller --noconfirm --onefile --windowed --name fortimap --paths src --collect-all tkinter src/fortimap/cli.py
 
       - name: Generate SHA-256 checksum
         shell: pwsh
         run: |
-          Get-FileHash .\dist\fortimap.exe -Algorithm SHA256 | Out-File .\dist\fortimap.exe.sha256
+          Get-FileHash .\dist\fortimap.exe -Algorithm SHA256 | Format-List | Out-File .\dist\fortimap.exe.sha256
 
       - uses: actions/upload-artifact@v4
         with:
