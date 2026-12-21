@@ -68,15 +68,3 @@ Opciones principales:
 - `network_map.dot`: grafo en formato Graphviz DOT.
 
 ---
-
-## Compilación en GitHub Actions
-
-El workflow `.github/workflows/build-windows-exe.yml` ejecuta `pytest -v` en `windows-latest`, compila `fortimap.exe` en un solo archivo con PyInstaller (`--windowed`), calcula `fortimap.exe.sha256` y publica el artefacto `fortimap-windows-x64` (por `workflow_dispatch` o tags `v*`).
-
----
-
-## Seguridad en Git y buenas prácticas
-
-- No subas archivos `.conf` reales, respaldos ni carpetas `out/` con datos de producción.
-- Mantén excluidos en `.gitignore` directorios como `.venv/`, `build/`, `dist/`, `*.egg-info/`, `__pycache__/` y `out/`.
-- Contrasta los hallazgos `HIGH` de auditoría estática (por ejemplo `Any-Any-ALL` o exposiciones) en `inventory.json` o en el equipo antes de aplicar cambios.
